@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "25";
+  const ASSET_VER = "26";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -3267,6 +3267,10 @@
     isWalkable(x, y, who) {
       if (!level) return false;
       return !isWallFor(level, Math.round(x), Math.round(y), who || "player");
+    },
+    getAreaLabels() {
+      if (!level || !level.areaLabels) return [];
+      return level.areaLabels.map((lb) => ({ id: lb.id, name: lb.name, kind: lb.kind, x: lb.x, y: lb.y }));
     },
     getLandmarks() {
       if (!level || !level.landmarks) return [];
