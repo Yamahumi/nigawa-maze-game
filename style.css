@@ -249,14 +249,14 @@ h2 {
   font-family: system-ui, -apple-system, sans-serif;
 }
 
-/* よこむき：ゲームをまんなか、スコア左、そうさボタン右。タイルは正方形のまま */
+/* よこむき：そうさボタン左、ゲームをまんなか、スコア右。タイルは正方形のまま */
 html.landscape #app,
 #app.landscape {
   display: grid;
-  grid-template-columns: minmax(120px, 150px) minmax(0, 1fr) minmax(184px, 210px);
+  grid-template-columns: minmax(184px, 210px) minmax(0, 1fr) minmax(120px, 150px);
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas:
-    "hud stage dpad"
+    "dpad stage hud"
     "attrib attrib attrib";
 }
 
@@ -276,7 +276,7 @@ html.landscape #hud,
   align-items: stretch;
   justify-content: center;
   gap: 10px;
-  padding: 8px 8px 8px 10px;
+  padding: 8px 10px 8px 8px;
   min-height: 0;
   height: 100%;
   min-width: 0;

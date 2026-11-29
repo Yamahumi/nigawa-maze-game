@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "29";
+  const ASSET_VER = "30";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;

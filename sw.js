@@ -1,17 +1,17 @@
-const CACHE = "maze-chase-v29";
+const CACHE = "maze-chase-v30";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css?v=29",
-  "./game.js?v=29",
-  "./nigawa-maze.json?v=29",
-  "./manifest.json?v=29",
-  "./icon.png?v=29",
-  "./icon-192.png?v=29",
-  "./icon-512.png?v=29",
-  "./apple-touch-icon.png?v=29",
-  "./horse.png?v=29",
-  "./creature.png?v=29"
+  "./style.css?v=30",
+  "./game.js?v=30",
+  "./nigawa-maze.json?v=30",
+  "./manifest.json?v=30",
+  "./icon.png?v=30",
+  "./icon-192.png?v=30",
+  "./icon-512.png?v=30",
+  "./apple-touch-icon.png?v=30",
+  "./horse.png?v=30",
+  "./creature.png?v=30"
 ];
 
 function isNetworkFirst(req) {
