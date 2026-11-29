@@ -1363,23 +1363,6 @@
       ctx.strokeText("いりぐち", lx, ly);
       ctx.fillText("いりぐち", lx, ly);
     }
-    // なかが あんぜんなのが ひとめでわかる
-    if (level.noEnemy && level.noEnemy.has("50,30")) {
-      const ax = ox + (50.5) * tile;
-      const ay = oy + (30.5) * tile;
-      if (ax > -tile * 3 && ay > -tile * 3 && ax < viewW + tile * 3 && ay < viewH + tile * 3) {
-        const fontFamily = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
-        const fs = Math.max(14, tile * 0.48);
-        ctx.font = "bold " + fs + "px " + fontFamily;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.lineWidth = Math.max(4, tile * 0.12);
-        ctx.strokeStyle = "rgba(8,20,12,0.8)";
-        ctx.fillStyle = "#ffe9a0";
-        ctx.strokeText("あんぜん", ax, ay);
-        ctx.fillText("あんぜん", ax, ay);
-      }
-    }
   }
 
   function drawDots() {
@@ -1799,8 +1782,10 @@
 
   const HORSE_COLORS = ["#f3dd9a", "#e2c06a", "#cda56a", "#f7e8c4"];
   const HORSE_BASE_SPEED = 0.85;
-  const CREATURE_SPEED = HORSE_BASE_SPEED * 3; // 2.55、うまの 3ばい
+  const HORSE_DRAW_TILES = 1;
+  const CREATURE_SPEED = HORSE_BASE_SPEED * 3 * 1.5; // 3.825、もと2.55の 1.5ばい
   const CREATURE_SIZE = 2;
+  const CREATURE_NAME = "オロチマル";
 
   function cellInFill(x, y) {
     return !!(level && level.areaFillCells && level.areaFillCells.has(x + "," + y));
@@ -1953,9 +1938,9 @@
     const px = ox + (h.x + 0.5) * tile;
     const bob = Math.sin(h.phase) * tile * 0.08;
     const py = oy + (h.y + 0.5) * tile + bob;
-    if (px < -tile * 4 || py < -tile * 4 || px > viewW + tile * 4 || py > viewH + tile * 4) return;
-    if (drawHorseSprite(px, py, tile * 2.4, h.face)) return;
-    const s = tile * 0.74;
+    if (px < -tile * 3 || py < -tile * 3 || px > viewW + tile * 3 || py > viewH + tile * 3) return;
+    if (drawHorseSprite(px, py, tile * HORSE_DRAW_TILES, h.face)) return;
+    const s = tile * 0.72;
     ctx.save();
     ctx.translate(px, py);
     if (h.face < 0) ctx.scale(-1, 1);
@@ -2137,9 +2122,20 @@
       ctx.translate(px, py);
       ctx.drawImage(creatureImg, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
-      return;
+    } else {
+      drawCreatureFallback(px, py, size);
     }
-    drawCreatureFallback(px, py, size);
+    // なまえは スプライトのうえに ついてうごく
+    const fontFamily = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
+    const fs = Math.max(15, tile * 0.5);
+    ctx.font = "bold " + fs + "px " + fontFamily;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.lineWidth = Math.max(4, tile * 0.14);
+    ctx.strokeStyle = "rgba(8,20,12,0.85)";
+    ctx.fillStyle = "#fff8e0";
+    ctx.strokeText(CREATURE_NAME, px, py - size / 2 - tile * 0.06);
+    ctx.fillText(CREATURE_NAME, px, py - size / 2 - tile * 0.06);
   }
 
   function drawAreaLabels() {
@@ -2157,10 +2153,7 @@
       const lines = lb.name === "はんしんけいばじょう" ? ["はんしん", "けいばじょう"] : [lb.name];
       const lineH = fs * 1.05;
       const totalH = lineH * lines.length;
-      if (lb.icon === "horse") {
-        drawHorseIcon(px, py - totalH * 0.5 - tile * 0.45, tile * 0.42);
-      }
-      const startY = py - (totalH - lineH) / 2 + (lb.icon === "horse" ? tile * 0.12 : 0);
+      const startY = py - (totalH - lineH) / 2;
       ctx.lineWidth = Math.max(5, tile * 0.16);
       ctx.strokeStyle = "rgba(8,20,12,0.8)";
       ctx.fillStyle = "#fff8e0";
@@ -2761,7 +2754,7 @@
     },
     horseImageReady() { return !!horseImgReady; },
     getHorses() {
-      return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop }));
+      return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop, drawTiles: HORSE_DRAW_TILES }));
     },
     creatureImageReady() { return !!creatureImgReady; },
     getCreature() {
@@ -2773,7 +2766,9 @@
         y: creature.y,
         speed: creature.speed,
         horseBaseSpeed: HORSE_BASE_SPEED,
+        horseDrawTiles: HORSE_DRAW_TILES,
         size: CREATURE_SIZE,
+        name: CREATURE_NAME,
         dir: creature.dir,
         footprint: [
           { x: x0, y: y0 },
