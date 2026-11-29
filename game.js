@@ -175,6 +175,21 @@
   let occupyingLm = null;
   let horses = [];
   let inRacecourse = false;
+  let horseImg = null;
+  let horseImgReady = false;
+
+  function loadHorseImage() {
+    if (horseImg) return;
+    const img = new Image();
+    img.onload = () => {
+      horseImg = img;
+      horseImgReady = !!(img && img.width);
+      if (typeof mode !== "undefined" && mode) draw();
+    };
+    img.onerror = () => { horseImgReady = false; };
+    img.src = "horse.png";
+  }
+  loadHorseImage();
   let lmFxAt = new Map();
   let fxAnim = 0;
   let fxHideTimer = 0;
@@ -584,24 +599,12 @@
       return true;
     }
 
+    // いりぐちと、そとのみちに ふれない なかのマスを ひろくあける
     addCarve(GATE.x, GATE.y);
-    const approach = [
-      [43, 34], [43, 33], [44, 33], [44, 34], [45, 33], [46, 33], [47, 33], [48, 33],
-      [49, 33], [50, 33], [51, 33],
-      [50, 32], [51, 32], [50, 31], [51, 31], [50, 30], [51, 30],
-      [50, 29], [51, 29], [50, 28], [51, 28], [50, 27], [51, 27],
-    ];
-    for (const c of approach) addCarve(c[0], c[1]);
-
-    function carveRectRing(x0, y0, x1, y1) {
-      for (let x = x0; x <= x1; x++) { addCarve(x, y0); addCarve(x, y1); }
-      for (let y = y0; y <= y1; y++) { addCarve(x0, y); addCarve(x1, y); }
+    for (const key of fill.keys()) {
+      const p = key.split(",");
+      addCarve(+p[0], +p[1]);
     }
-    // うまが歩くトラック（2マス幅）と、なかの じゅうじの みち
-    carveRectRing(46, 10, 74, 27);
-    carveRectRing(47, 11, 73, 26);
-    for (let x = 48; x <= 72; x++) { addCarve(x, 19); addCarve(x, 20); }
-    for (let y = 12; y <= 25; y++) { addCarve(60, y); addCarve(61, y); }
 
     const noEnemy = new Set();
     for (const k of carve) {
@@ -1741,7 +1744,22 @@
     }
   }
 
+  function drawHorseSprite(x, y, width, face) {
+    if (!horseImgReady || !horseImg) return false;
+    const ratio = horseImg.height / Math.max(1, horseImg.width);
+    const w = width;
+    const hgt = w * ratio;
+    ctx.save();
+    ctx.translate(x, y);
+    // もとの絵は左むき。右に歩くときだけよこ反転。
+    if (face > 0) ctx.scale(-1, 1);
+    ctx.drawImage(horseImg, -w / 2, -hgt / 2, w, hgt);
+    ctx.restore();
+    return true;
+  }
+
   function drawHorseIcon(x, y, s) {
+    if (drawHorseSprite(x, y, Math.max(s * 2.4, tile * 0.95), -1)) return;
     ctx.save();
     ctx.translate(x, y);
     ctx.fillStyle = "#fff6d8";
@@ -1913,9 +1931,10 @@
   function drawWalkingHorse(h) {
     const ox = -camX * tile, oy = -camY * tile;
     const px = ox + (h.x + 0.5) * tile;
-    const bob = Math.sin(h.phase) * tile * 0.06;
+    const bob = Math.sin(h.phase) * tile * 0.08;
     const py = oy + (h.y + 0.5) * tile + bob;
-    if (px < -tile * 2 || py < -tile * 2 || px > viewW + tile * 2 || py > viewH + tile * 2) return;
+    if (px < -tile * 4 || py < -tile * 4 || px > viewW + tile * 4 || py > viewH + tile * 4) return;
+    if (drawHorseSprite(px, py, tile * 2.4, h.face)) return;
     const s = tile * 0.74;
     ctx.save();
     ctx.translate(px, py);
@@ -2576,6 +2595,7 @@
       playLandmarkFx(lm);
       return true;
     },
+    horseImageReady() { return !!horseImgReady; },
     getHorses() {
       return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop }));
     },
