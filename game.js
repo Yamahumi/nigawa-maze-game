@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "27";
+  const ASSET_VER = "28";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -2675,12 +2675,13 @@
     ctx.restore();
   }
 
+  const POOP_BROWN = "#8b4a1f";
+  const POOP_BROWN_DARK = "#6e3a14";
+  const POOP_BROWN_LIGHT = "#a05a28";
+  const POOP_BROWN_OUTLINE = "#3d1f0a";
   function poopBrown(id) {
-    if (id === "chase") return "#8b4a1f";
-    if (id === "ambush") return "#7a3d16";
-    if (id === "random") return "#9a5a28";
-    if (id === "patrol") return "#6a3418";
-    return "#8b4a1f";
+    // ぜんぶ おなじ ちゃいろ。リボンと ほほだけ しべつする。
+    return POOP_BROWN;
   }
 
   function poopPhase(e) {
@@ -2688,36 +2689,57 @@
     return (i < 0 ? 0 : i) * 1.35;
   }
 
-  function drawPoopBody(r, body) {
+  function strokePoopScoop() {
+    if (!ctx._poopOutline) return;
+    ctx.strokeStyle = ctx._poopOutline;
+    ctx.lineWidth = Math.max(1.4, ctx._poopOutlineW || 1.5);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }
+
+  function drawPoopBody(r, body, outline) {
     ctx.fillStyle = "rgba(20,16,28,0.22)";
     ctx.beginPath();
     ctx.ellipse(0, r * 0.82, r * 0.72, r * 0.16, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = body;
+    ctx._poopOutline = outline || null;
+    ctx._poopOutlineW = Math.max(1.5, r * 0.11);
+    // したから うえへ、ちょっとずつ あかるい ちゃいろ
+    const shades = outline ? [POOP_BROWN_DARK, body, POOP_BROWN_LIGHT, POOP_BROWN_LIGHT] : [body, body, body, body];
+    ctx.fillStyle = shades[0];
     ctx.beginPath();
     ctx.ellipse(0, r * 0.48, r * 0.96, r * 0.5, 0, 0, Math.PI * 2);
     ctx.fill();
+    strokePoopScoop();
+    ctx.fillStyle = shades[1];
     ctx.beginPath();
     ctx.ellipse(-r * 0.03, r * 0.02, r * 0.74, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
+    strokePoopScoop();
+    ctx.fillStyle = shades[2];
     ctx.beginPath();
     ctx.ellipse(r * 0.04, -r * 0.4, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
     ctx.fill();
+    strokePoopScoop();
+    ctx.fillStyle = shades[3];
     ctx.beginPath();
     ctx.moveTo(r * 0.02, -r * 0.66);
     ctx.quadraticCurveTo(r * 0.2, -r * 0.98, r * 0.4, -r * 1.06);
     ctx.quadraticCurveTo(r * 0.22, -r * 0.86, r * 0.1, -r * 0.62);
     ctx.closePath();
     ctx.fill();
+    strokePoopScoop();
+    ctx._poopOutline = null;
     ctx.fillStyle = "rgba(255,230,200,0.28)";
     ctx.beginPath();
-    ctx.ellipse(-r * 0.28, r * 0.32, r * 0.28, r * 0.14, -0.4, 0, Math.PI * 2);
+    ctx.ellipse(-r * 0.28, r * 0.32, r * 0.28, r * 0.14, -0.4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(-r * 0.22, -r * 0.08, r * 0.2, r * 0.1, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(-r * 0.22, -r * 0.08, r * 0.2, r * 0.1, -0.35, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(-r * 0.08, -r * 0.5, r * 0.14, r * 0.08, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(-r * 0.08, -r * 0.5, r * 0.14, r * 0.08, -0.3, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -2749,9 +2771,9 @@
     ctx.save();
     ctx.translate(px, py + bounce);
     if (!e.eaten) {
-      drawPoopBody(r, body);
+      drawPoopBody(r, body, frightened ? null : POOP_BROWN_OUTLINE);
       if (!frightened) drawPoopBow(r, e.color);
-      ctx.globalAlpha = frightened ? 1 : 0.8;
+      ctx.globalAlpha = frightened ? 1 : 0.7;
       ctx.fillStyle = frightened ? "rgba(120,90,140,0.35)" : e.color;
       ctx.beginPath();
       ctx.ellipse(-r * 0.42, r * 0.12, r * 0.12, r * 0.08, 0, 0, Math.PI * 2);
@@ -2840,7 +2862,7 @@
     ctx.fill();
     for (const e of enemies) {
       if (e.eaten) continue;
-      ctx.fillStyle = powerT > 0 ? "#6aa8ff" : e.color;
+      ctx.fillStyle = powerT > 0 ? "#6aa8ff" : POOP_BROWN;
       ctx.beginPath();
       ctx.arc(x0 + (e.x + 0.5) * sx, y0 + (e.y + 0.5) * sy, 2.4, 0, Math.PI * 2);
       ctx.fill();
@@ -3141,6 +3163,20 @@
       return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop, drawTiles: HORSE_DRAW_TILES }));
     },
     creatureImageReady() { return !!creatureImgReady; },
+    getEnemyColors() {
+      return (enemies || []).map((e) => ({
+        id: e.id,
+        bow: e.color,
+        scare: "#7ad0ff",
+        body: poopBrown(e.id),
+        bodyDark: POOP_BROWN_DARK,
+        bodyLight: POOP_BROWN_LIGHT,
+        outline: POOP_BROWN_OUTLINE,
+        eaten: !!e.eaten,
+        x: e.x,
+        y: e.y,
+      }));
+    },
     getCreature() {
       if (!creature) return null;
       const x0 = Math.floor(creature.x + 1e-6);
