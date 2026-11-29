@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "24";
+  const ASSET_VER = "25";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -1416,6 +1416,7 @@
   function drawLandmarks() {
     const ox = -camX * tile, oy = -camY * tile;
     for (const lm of level.landmarks) {
+      if (lm.kind === "racecourse") continue; // 紫のリングとラベルは出さない。到着は いりぐち で判定
       const px = ox + (lm.x + 0.5) * tile;
       const py = oy + (lm.y + 0.5) * tile;
       if (px < -tile * 3 || py < -tile * 3 || px > viewW + tile * 3 || py > viewH + tile * 3) continue;
@@ -1710,12 +1711,14 @@
     }
     const iconBoxes = [];
     for (const lm of level.landmarks) {
+      if (lm.kind === "racecourse") continue;
       const ix = ox + (lm.x + 0.5) * tile;
       const iy = oy + (lm.y + 0.5) * tile;
       const ir = tile * 0.5;
       iconBoxes.push({ l: ix - ir, t: iy - ir, r: ix + ir, b: iy + ir });
     }
     for (const lm of level.landmarks) {
+      if (lm.kind === "racecourse") continue;
       const px = ox + (lm.x + 0.5) * tile;
       const py = oy + (lm.y + 0.5) * tile;
       if (px < -tile * 5 || py < -tile * 5 || px > viewW + tile * 5 || py > viewH + tile * 5) continue;
@@ -1776,7 +1779,7 @@
   const HORSE_COLORS = ["#f3dd9a", "#e2c06a", "#cda56a", "#f7e8c4"];
   const HORSE_BASE_SPEED = 0.85;
   const HORSE_DRAW_TILES = 1;
-  const CREATURE_SPEED = HORSE_BASE_SPEED * 3 * 1.5; // 3.825、もと2.55の 1.5ばい
+  const CREATURE_SPEED = PLAYER_SPEED * 1.25; // 6.375 ≒ 6.4、あるくはやさ(5.1)の 1.25ばい。じてんしゃ(10.2)よりおそい
   const CREATURE_SIZE = 2;
   const CREATURE_NAME = "オロチマル";
 
@@ -2827,6 +2830,7 @@
       }
     }
     for (const lm of level.landmarks) {
+      if (lm.kind === "racecourse") continue;
       ctx.fillStyle = "#ffe566";
       ctx.fillRect(x0 + lm.x * sx - 1, y0 + lm.y * sy - 1, 3, 3);
     }
@@ -3145,6 +3149,9 @@
         x: creature.x,
         y: creature.y,
         speed: creature.speed,
+        playerSpeed: PLAYER_SPEED,
+        bikeSpeed: PLAYER_SPEED * 2,
+        ratio: creature.speed / PLAYER_SPEED,
         horseBaseSpeed: HORSE_BASE_SPEED,
         horseDrawTiles: HORSE_DRAW_TILES,
         size: CREATURE_SIZE,
@@ -3260,6 +3267,27 @@
     isWalkable(x, y, who) {
       if (!level) return false;
       return !isWallFor(level, Math.round(x), Math.round(y), who || "player");
+    },
+    getLandmarks() {
+      if (!level || !level.landmarks) return [];
+      return level.landmarks.map((lm) => ({
+        id: lm.id, name: lm.name, x: lm.x, y: lm.y, kind: lm.kind, role: lm.role,
+        bonus: lm.bonus, visited: !!lm.visited, safe: !!(level.safe && level.safe.has(lm.x + "," + lm.y)),
+      }));
+    },
+    getCell(x, y) {
+      if (!level) return null;
+      const k = x + "," + y;
+      return {
+        x, y,
+        wallPlayer: isWallFor(level, x, y, "player"),
+        wallEnemy: isWallFor(level, x, y, "enemy"),
+        char: cellAt(level, x, y),
+        dot: level.dots.has(k),
+        power: level.power.has(k),
+        noEnemy: !!(level.noEnemy && level.noEnemy.has(k)),
+        safe: !!(level.safe && level.safe.has(k)),
+      };
     },
     getRacecourse() {
       if (!level) return null;
