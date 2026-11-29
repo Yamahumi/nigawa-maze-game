@@ -174,6 +174,7 @@
   const FX_COLORS = ["#ffe566", "#ff6b8a", "#7dffb3", "#59c7ff", "#ff9f4a", "#e08cff", "#fff8e8"];
   let occupyingLm = null;
   let horses = [];
+  let inRacecourse = false;
   let lmFxAt = new Map();
   let fxAnim = 0;
   let fxHideTimer = 0;
@@ -517,11 +518,115 @@
     if (c === "#") return true;
     if (c === "H") return who !== "enemy" && who !== "eyes";
     if (c === "-") return who === "player"; // ドアはこどもはとおれない
+    const [tx, ty] = wrapTile(level, x, y);
+    // けいばじょうの中と いりぐちは てき（めだまも）は はいれない
+    if (level.noEnemy && who !== "player" && level.noEnemy.has(tx + "," + ty)) return true;
     if (level.safe && who !== "player" && who !== "eyes") {
-      const [tx, ty] = wrapTile(level, x, y);
       if (level.safe.has(tx + "," + ty)) return true;
     }
     return false;
+  }
+
+  function inNoEnemy(x, y) {
+    if (!level || !level.noEnemy) return false;
+    const [tx, ty] = wrapTile(level, Math.round(x), Math.round(y));
+    return level.noEnemy.has(tx + "," + ty);
+  }
+
+  function checkRacecourseEnter() {
+    if (mode !== "play" || !player) return;
+    const inside = inNoEnemy(player.x, player.y);
+    if (inside && !inRacecourse) {
+      showMsg("ここは あんぜん！ てきは こないよ", 3.2);
+    }
+    inRacecourse = inside;
+  }
+
+  function applyRacecourseInterior(level) {
+    level.noEnemy = new Set();
+    level.racecourseGate = null;
+    if (!level.areaFillCells || !level.areaFillCells.size) return;
+    const GATE = { x: 42, y: 34 };
+    // (48,34) はけいばじょうに つっこんだ いきどまりの みち。
+    // ふさいで、ひだりしたの いりぐちだけから なかへ つづくようにする。
+    const SEAL = { x: 48, y: 34 };
+    const fill = level.areaFillCells;
+    const isFill = (x, y) => fill.has(x + "," + y);
+    const inb = (x, y) => x >= 0 && y >= 0 && x < level.w && y < level.h;
+    const isOutsideRoad = (x, y) => inb(x, y) && !isFill(x, y) && level.cells[y][x] !== "#";
+
+    if (inb(SEAL.x, SEAL.y) && isOutsideRoad(SEAL.x, SEAL.y)) {
+      level.cells[SEAL.y][SEAL.x] = "#";
+      level.dots.delete(SEAL.x + "," + SEAL.y);
+      level.power.delete(SEAL.x + "," + SEAL.y);
+    }
+
+    const roadTouch = new Set();
+    for (const key of fill.keys()) {
+      const p = key.split(",");
+      const x = +p[0], y = +p[1];
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (isOutsideRoad(x + d[0], y + d[1])) { roadTouch.add(key); break; }
+      }
+    }
+
+    const carve = new Set();
+    function addCarve(x, y) {
+      const k = x + "," + y;
+      if (!inb(x, y)) return false;
+      if (x === GATE.x && y === GATE.y) {
+        if (isFill(x, y)) { carve.add(k); return true; }
+        return false;
+      }
+      if (!isFill(x, y)) return false;
+      if (roadTouch.has(k)) return false;
+      carve.add(k);
+      return true;
+    }
+
+    addCarve(GATE.x, GATE.y);
+    const approach = [
+      [43, 34], [43, 33], [44, 33], [44, 34], [45, 33], [46, 33], [47, 33], [48, 33],
+      [49, 33], [50, 33], [51, 33],
+      [50, 32], [51, 32], [50, 31], [51, 31], [50, 30], [51, 30],
+      [50, 29], [51, 29], [50, 28], [51, 28], [50, 27], [51, 27],
+    ];
+    for (const c of approach) addCarve(c[0], c[1]);
+
+    function carveRectRing(x0, y0, x1, y1) {
+      for (let x = x0; x <= x1; x++) { addCarve(x, y0); addCarve(x, y1); }
+      for (let y = y0; y <= y1; y++) { addCarve(x0, y); addCarve(x1, y); }
+    }
+    // うまが歩くトラック（2マス幅）と、なかの じゅうじの みち
+    carveRectRing(46, 10, 74, 27);
+    carveRectRing(47, 11, 73, 26);
+    for (let x = 48; x <= 72; x++) { addCarve(x, 19); addCarve(x, 20); }
+    for (let y = 12; y <= 25; y++) { addCarve(60, y); addCarve(61, y); }
+
+    const noEnemy = new Set();
+    for (const k of carve) {
+      const p = k.split(",");
+      const x = +p[0], y = +p[1];
+      level.cells[y][x] = " ";
+      noEnemy.add(k);
+      if ((x + y) % 3 === 0 && !level.power.has(k)) level.dots.add(k);
+    }
+
+    // いりぐちいがい、そとの みちに つながる あながないか
+    for (const k of noEnemy) {
+      const p = k.split(",");
+      const x = +p[0], y = +p[1];
+      if (x === GATE.x && y === GATE.y) continue;
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + d[0], ny = y + d[1];
+        if (isOutsideRoad(nx, ny)) {
+          console.warn("racecourse extra opening at", nx, ny, "from", x, y);
+        }
+      }
+    }
+
+    level.noEnemy = noEnemy;
+    level.racecourseGate = GATE;
   }
 
   function buildClassic() {
@@ -555,6 +660,7 @@
       house,
       landmarks: [],
       safe: new Set(),
+      noEnemy: new Set(),
       fitAll: true,
       attrib: false,
     };
@@ -589,7 +695,7 @@
         for (let x = x0; x <= x1; x++) areaFillCells.set(x + "," + y, fill);
       }
     }
-    return {
+    const level = {
       id: "nigawa",
       name: "にがわステージ",
       w, h, cells, dots, power,
@@ -601,9 +707,13 @@
       safe,
       areaFillCells,
       areaLabels: data.areaLabels || [],
+      noEnemy: new Set(),
+      racecourseGate: null,
       fitAll: false,
       attrib: true,
     };
+    applyRacecourseInterior(level);
+    return level;
   }
 
   function connectedOk(level, start) {
@@ -664,6 +774,7 @@
     graceT = GRACE_SECS;
     dying = false;
     dieT = 0;
+    inRacecourse = false;
     endBike();
     camX = player.x;
     camY = player.y;
@@ -919,6 +1030,7 @@
         }
       }
       checkLandmarkArrival();
+      checkRacecourseEnter();
       if (level.dots.size === 0 && level.power.size === 0) {
         endGame(true);
       }
@@ -966,6 +1078,11 @@
     if (powerT > 0) {
       // にげる
       return { x: e.corner.x, y: e.corner.y, flee: true };
+    }
+    // こどもがけいばじょうの中にいるときは、いりぐちによらず そとをあるく
+    if (inNoEnemy(px, py)) {
+      if (e.id === "random") return null;
+      return e.corner;
     }
     if (graceT > 0 || e.mode === "scatter") return e.corner;
     if (e.id === "chase") return { x: px, y: py };
@@ -1169,7 +1286,13 @@
         const c = level.cells[y][x];
         if (c === "#") continue;
         const px = ox + x * tile, py = oy + y * tile;
-        ctx.fillStyle = (x + y) % 2 === 0 ? "#1a2f66" : "#162a5c";
+        const inside = level.areaFillCells && level.areaFillCells.get(x + "," + y);
+        if (inside) {
+          // けいばじょうの なか（すなの トラック）
+          ctx.fillStyle = (x + y) % 2 === 0 ? "#e2c48a" : "#d4b06e";
+        } else {
+          ctx.fillStyle = (x + y) % 2 === 0 ? "#1a2f66" : "#162a5c";
+        }
         ctx.fillRect(px, py, tile, tile);
       }
     }
@@ -1189,6 +1312,52 @@
         if (open(x - 1, y)) { ctx.moveTo(px, py + 1); ctx.lineTo(px, py + tile - 1); }
         if (open(x + 1, y)) { ctx.moveTo(px + tile, py + 1); ctx.lineTo(px + tile, py + tile - 1); }
         ctx.stroke();
+      }
+    }
+  }
+
+  function drawRacecourseDecor() {
+    if (!level || !level.racecourseGate) return;
+    const ox = -camX * tile, oy = -camY * tile;
+    const gx = level.racecourseGate.x, gy = level.racecourseGate.y;
+    const px = ox + gx * tile, py = oy + gy * tile;
+    if (px > -tile * 4 && py > -tile * 4 && px < viewW + tile * 4 && py < viewH + tile * 4) {
+      // いりぐちの ぱいぷ（2ほん）
+      const postW = Math.max(3, tile * 0.16);
+      ctx.fillStyle = "#8b3a2a";
+      ctx.fillRect(px + tile * 0.06, py + tile * 0.08, postW, tile * 0.84);
+      ctx.fillRect(px + tile - postW - tile * 0.06, py + tile * 0.08, postW, tile * 0.84);
+      ctx.fillStyle = "#d9a05c";
+      ctx.fillRect(px + tile * 0.06, py + tile * 0.08, tile * 0.88, Math.max(3, tile * 0.12));
+      const fontFamily = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
+      const fs = Math.max(13, tile * 0.42);
+      ctx.font = "bold " + fs + "px " + fontFamily;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = Math.max(4, tile * 0.12);
+      ctx.strokeStyle = "rgba(8,20,12,0.85)";
+      ctx.fillStyle = "#fff4c8";
+      // いりぐちの文字は ゲートのすぐひだり（そとのみち）
+      const lx = ox + (gx - 0.55) * tile;
+      const ly = oy + (gy + 0.5) * tile;
+      ctx.strokeText("いりぐち", lx, ly);
+      ctx.fillText("いりぐち", lx, ly);
+    }
+    // なかが あんぜんなのが ひとめでわかる
+    if (level.noEnemy && level.noEnemy.has("50,30")) {
+      const ax = ox + (50.5) * tile;
+      const ay = oy + (30.5) * tile;
+      if (ax > -tile * 3 && ay > -tile * 3 && ax < viewW + tile * 3 && ay < viewH + tile * 3) {
+        const fontFamily = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
+        const fs = Math.max(14, tile * 0.48);
+        ctx.font = "bold " + fs + "px " + fontFamily;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = Math.max(4, tile * 0.12);
+        ctx.strokeStyle = "rgba(8,20,12,0.8)";
+        ctx.fillStyle = "#ffe9a0";
+        ctx.strokeText("あんぜん", ax, ay);
+        ctx.fillText("あんぜん", ax, ay);
       }
     }
   }
@@ -2222,6 +2391,7 @@
     }
     updateCamera();
     drawWalls();
+    drawRacecourseDecor();
     drawAreaLabels();
     drawHorses();
     drawDots();
@@ -2497,6 +2667,19 @@
     isWalkable(x, y, who) {
       if (!level) return false;
       return !isWallFor(level, Math.round(x), Math.round(y), who || "player");
+    },
+    getRacecourse() {
+      if (!level) return null;
+      return {
+        gate: level.racecourseGate,
+        noEnemyCount: level.noEnemy ? level.noEnemy.size : 0,
+        noEnemy: level.noEnemy ? Array.from(level.noEnemy) : [],
+        inside: !!(player && inNoEnemy(player.x, player.y)),
+        message: el.message ? el.message.textContent : "",
+        dots: level.dots.size,
+        power: level.power.size,
+        connected: connectedOk(level, level.start),
+      };
     },
     canMove(x, y, name) {
       const d = DIRS[name];

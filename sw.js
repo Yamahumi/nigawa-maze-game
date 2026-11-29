@@ -1,4 +1,4 @@
-const CACHE = "maze-chase-v18";
+const CACHE = "maze-chase-v19";
 const ASSETS = [
   "./",
   "./index.html",
