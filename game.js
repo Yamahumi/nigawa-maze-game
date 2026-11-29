@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "26";
+  const ASSET_VER = "27";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -1780,7 +1780,7 @@
   const HORSE_BASE_SPEED = 0.85;
   const HORSE_DRAW_TILES = 1;
   const CREATURE_SPEED = PLAYER_SPEED * 1.25; // 6.375 ≒ 6.4、あるくはやさ(5.1)の 1.25ばい。じてんしゃ(10.2)よりおそい
-  const CREATURE_SIZE = 2;
+  const CREATURE_SIZE = 3;
   const CREATURE_NAME = "オロチマル";
 
   function cellInFill(x, y) {
@@ -2135,7 +2135,7 @@
   }
 
   // ------- でんしゃ（こどもの のりもの） -------
-  const TRAIN_RECT = { x: 58, y: 27, w: 15, h: 6 };
+  const TRAIN_RECT = { x: 53, y: 22, w: 25, h: 10 }; // いりぐち(42,34)と ラベル(64,18)を さけて、なかの したのほう
   const TRAIN_LEN = 3;
   const TRAIN_SPEED_MULT = 1.5;
   const TRAIN_SPEED = PLAYER_SPEED * TRAIN_SPEED_MULT; // 7.65、あるくはやさ(5.1)の 1.5ばい
@@ -3157,12 +3157,13 @@
         size: CREATURE_SIZE,
         name: CREATURE_NAME,
         dir: creature.dir,
-        footprint: [
-          { x: x0, y: y0 },
-          { x: x0 + 1, y: y0 },
-          { x: x0, y: y0 + 1 },
-          { x: x0 + 1, y: y0 + 1 },
-        ],
+        footprint: (() => {
+          const cells = [];
+          for (let ty = 0; ty < CREATURE_SIZE; ty++) {
+            for (let tx = 0; tx < CREATURE_SIZE; tx++) cells.push({ x: x0 + tx, y: y0 + ty });
+          }
+          return cells;
+        })(),
       };
     },
     placeCreature(x, y) {
