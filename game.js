@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "30";
+  const ASSET_VER = "31";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -193,6 +193,8 @@
   }
   loadHorseImage();
   let creature = null;
+  let creatureOrigins = [];
+  let creatureOriginSet = new Set();
   let train = null;
   let creatureImg = null;
   let creatureImgReady = false;
@@ -1802,6 +1804,7 @@
   const CREATURE_SPEED = PLAYER_SPEED * 1.25; // 6.375 ≒ 6.4、あるくはやさ(5.1)の 1.25ばい。じてんしゃ(10.2)よりおそい
   const CREATURE_SIZE = 3;
   const CREATURE_NAME = "オロチマル";
+  const CREATURE_MODE_SECS = 2;
 
   function cellInFill(x, y) {
     return !!(level && level.areaFillCells && level.areaFillCells.has(x + "," + y));
@@ -2029,8 +2032,118 @@
     return dirs.filter((d) => creatureFootprintOk(ix + d.x, iy + d.y));
   }
 
+  function buildCreatureOrigins() {
+    creatureOrigins = [];
+    creatureOriginSet = new Set();
+    if (!level || !level.noEnemy) return;
+    for (const k of level.noEnemy) {
+      const p = k.split(",");
+      const x = +p[0], y = +p[1];
+      if (creatureFootprintOk(x, y)) {
+        creatureOrigins.push({ x: x, y: y });
+        creatureOriginSet.add(x + "," + y);
+      }
+    }
+  }
+
+  function playerCenter() {
+    if (!player) return null;
+    return { x: player.x + 0.5, y: player.y + 0.5 };
+  }
+
+  function creatureCenterAt(x, y) {
+    return { x: x + CREATURE_SIZE / 2, y: y + CREATURE_SIZE / 2 };
+  }
+
+  function creatureChaseGoal() {
+    const p = playerCenter();
+    if (!p || !creatureOrigins.length) return null;
+    let best = null, bestD = 1e15;
+    for (let i = 0; i < creatureOrigins.length; i++) {
+      const o = creatureOrigins[i];
+      const cx = o.x + CREATURE_SIZE / 2 - p.x;
+      const cy = o.y + CREATURE_SIZE / 2 - p.y;
+      const d = cx * cx + cy * cy;
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
+  }
+
+  function greedyCreatureDir(ix, iy, opts, target) {
+    let best = opts[0], bestD = 1e15;
+    for (let i = 0; i < opts.length; i++) {
+      const d = opts[i];
+      const c = creatureCenterAt(ix + d.x, iy + d.y);
+      const dist = (c.x - target.x) * (c.x - target.x) + (c.y - target.y) * (c.y - target.y);
+      if (dist < bestD) { bestD = dist; best = d; }
+    }
+    return best;
+  }
+
+  function creatureGoalDistMap(gx, gy) {
+    const dist = new Map();
+    const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+    const q = [{ x: gx, y: gy }];
+    dist.set(gx + "," + gy, 0);
+    let qi = 0;
+    while (qi < q.length) {
+      const cur = q[qi++];
+      const cd = dist.get(cur.x + "," + cur.y);
+      for (let i = 0; i < dirs.length; i++) {
+        const d = dirs[i];
+        const nx = cur.x + d.x, ny = cur.y + d.y;
+        const k = nx + "," + ny;
+        if (dist.has(k) || !creatureOriginSet.has(k)) continue;
+        dist.set(k, cd + 1);
+        q.push({ x: nx, y: ny });
+      }
+    }
+    return dist;
+  }
+
+  function pickCreatureChaseDir() {
+    const ix = Math.round(creature.x), iy = Math.round(creature.y);
+    const goal = creatureChaseGoal();
+    creature.goal = goal;
+    if (!goal) { creature.dir = { x: 0, y: 0 }; return; }
+    if (ix === goal.x && iy === goal.y) { creature.dir = { x: 0, y: 0 }; return; }
+    const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+    const opts = dirs.filter((d) => creatureOriginSet.has((ix + d.x) + "," + (iy + d.y)));
+    if (!opts.length) { creature.dir = { x: 0, y: 0 }; return; }
+    let pool = opts;
+    if (creature.dir && (creature.dir.x || creature.dir.y)) {
+      const noRev = opts.filter((d) => d.x !== -creature.dir.x || d.y !== -creature.dir.y);
+      if (noRev.length) pool = noRev;
+    }
+    const dist = creatureGoalDistMap(goal.x, goal.y);
+    let use = pool.filter((d) => dist.has((ix + d.x) + "," + (iy + d.y)));
+    if (!use.length) use = opts.filter((d) => dist.has((ix + d.x) + "," + (iy + d.y)));
+    const p = playerCenter() || creatureCenterAt(goal.x, goal.y);
+    if (!use.length) {
+      creature.dir = greedyCreatureDir(ix, iy, pool.length ? pool : opts, p);
+      return;
+    }
+    let best = use[0], bestRank = 1e15, bestEu = 1e15;
+    for (let i = 0; i < use.length; i++) {
+      const d = use[i];
+      const rank = dist.get((ix + d.x) + "," + (iy + d.y));
+      const c = creatureCenterAt(ix + d.x, iy + d.y);
+      const eu = (c.x - p.x) * (c.x - p.x) + (c.y - p.y) * (c.y - p.y);
+      if (rank < bestRank || (rank === bestRank && eu < bestEu)) {
+        best = d;
+        bestRank = rank;
+        bestEu = eu;
+      }
+    }
+    creature.dir = best;
+  }
+
   function pickCreatureDir() {
     if (!creature) return;
+    if (creature.mode === "chase") {
+      pickCreatureChaseDir();
+      return;
+    }
     const opts = creatureValidDirs(creature.x, creature.y);
     if (!opts.length) { creature.dir = { x: 0, y: 0 }; return; }
     const rev = creature.dir
@@ -2040,16 +2153,38 @@
     creature.dir = pool[Math.floor(Math.random() * pool.length)];
   }
 
+  function tickCreatureMode(dt) {
+    const prev = creature.mode || "random";
+    creature.lifeT = (creature.lifeT || 0) + dt;
+    const slot = Math.floor(creature.lifeT / CREATURE_MODE_SECS + 1e-9);
+    creature.mode = (slot % 2 === 0) ? "random" : "chase";
+    creature.modeT = creature.lifeT - slot * CREATURE_MODE_SECS;
+    if ((creature.mode || "random") !== prev) {
+      const old = creature.dir ? { x: creature.dir.x, y: creature.dir.y } : { x: 0, y: 0 };
+      pickCreatureDir();
+      if (creature.dir && (creature.dir.x || creature.dir.y)) {
+        const nx = creature.x + creature.dir.x * 0.05;
+        const ny = creature.y + creature.dir.y * 0.05;
+        if (!creatureFootprintOk(nx, ny)) creature.dir = old;
+      }
+    }
+  }
+
+  function creatureAligned() {
+    const rx = Math.round(creature.x), ry = Math.round(creature.y);
+    return Math.abs(creature.x - rx) < 0.08 && Math.abs(creature.y - ry) < 0.08;
+  }
+
   function initCreature() {
     creature = null;
+    buildCreatureOrigins();
     if (!level || !level.noEnemy || level.noEnemy.size < 8) return;
     const gate = level.racecourseGate || { x: 42, y: 34 };
     let best = null, bestScore = -1e9;
     const cx = 60, cy = 18;
-    for (const k of level.noEnemy) {
-      const p = k.split(",");
-      const x = +p[0], y = +p[1];
-      if (!creatureFootprintOk(x, y)) continue;
+    for (let i = 0; i < creatureOrigins.length; i++) {
+      const o = creatureOrigins[i];
+      const x = o.x, y = o.y;
       const dGate = Math.abs(x - gate.x) + Math.abs(y - gate.y);
       if (dGate < 6) continue;
       const dMid = -Math.abs(x - cx) - Math.abs(y - cy);
@@ -2063,6 +2198,10 @@
       dir: { x: 1, y: 0 },
       speed: CREATURE_SPEED,
       phase: 0,
+      mode: "random",
+      modeT: 0,
+      lifeT: 0,
+      goal: null,
     };
     if (!creatureFootprintOk(creature.x + 1, creature.y)) pickCreatureDir();
   }
@@ -2070,6 +2209,8 @@
   function updateCreature(dt) {
     if (!creature) return;
     creature.phase += dt * 8;
+    tickCreatureMode(dt);
+    if (creatureAligned() && creature.mode === "chase") pickCreatureDir();
     const speed = creature.speed || CREATURE_SPEED;
     if (!creature.dir || (!creature.dir.x && !creature.dir.y)) pickCreatureDir();
     if (!creature.dir || (!creature.dir.x && !creature.dir.y)) return;
@@ -2080,7 +2221,8 @@
       creature.y = ny;
       const rx = Math.round(creature.x), ry = Math.round(creature.y);
       if (Math.abs(creature.x - rx) < 0.08 && Math.abs(creature.y - ry) < 0.08) {
-        if (Math.random() < 0.18) pickCreatureDir();
+        if (creature.mode === "chase") pickCreatureDir();
+        else if (Math.random() < 0.18) pickCreatureDir();
       }
     } else {
       creature.x = Math.round(creature.x);
@@ -3214,6 +3356,12 @@
         size: CREATURE_SIZE,
         name: CREATURE_NAME,
         dir: creature.dir,
+        mode: creature.mode || "random",
+        modeT: creature.modeT || 0,
+        lifeT: creature.lifeT || 0,
+        modeSecs: CREATURE_MODE_SECS,
+        center: { x: creature.x + CREATURE_SIZE / 2, y: creature.y + CREATURE_SIZE / 2 },
+        goal: creature.goal ? { x: creature.goal.x, y: creature.goal.y } : null,
         footprint: (() => {
           const cells = [];
           for (let ty = 0; ty < CREATURE_SIZE; ty++) {
@@ -3235,6 +3383,15 @@
       if (!creature || !d) return false;
       creature.dir = { x: d.x, y: d.y };
       return true;
+    },
+    setCreatureMode(mode, t) {
+      if (!creature) return false;
+      creature.mode = mode === "chase" ? "chase" : "random";
+      creature.modeT = t != null ? Math.max(0, t) : (creature.modeT || 0);
+      const base = creature.mode === "chase" ? CREATURE_MODE_SECS : 0;
+      creature.lifeT = base + creature.modeT;
+      pickCreatureDir();
+      return creature.mode;
     },
     getFxState() {
       return {
