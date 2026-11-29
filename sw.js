@@ -1,4 +1,4 @@
-const CACHE = "maze-chase-v20";
+const CACHE = "maze-chase-v21";
 const ASSETS = [
   "./",
   "./index.html",
@@ -10,7 +10,8 @@ const ASSETS = [
   "./icon-192.png",
   "./icon-512.png",
   "./apple-touch-icon.png",
-  "./horse.png"
+  "./horse.png",
+  "./creature.png"
 ];
 
 self.addEventListener("install", (e) => {

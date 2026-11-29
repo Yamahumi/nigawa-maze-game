@@ -190,6 +190,22 @@
     img.src = "horse.png";
   }
   loadHorseImage();
+  let creature = null;
+  let creatureImg = null;
+  let creatureImgReady = false;
+
+  function loadCreatureImage() {
+    if (creatureImg) return;
+    const img = new Image();
+    img.onload = () => {
+      creatureImg = img;
+      creatureImgReady = !!(img && img.width);
+      if (typeof mode !== "undefined" && mode) draw();
+    };
+    img.onerror = () => { creatureImgReady = false; };
+    img.src = "creature.png";
+  }
+  loadCreatureImage();
   let lmFxAt = new Map();
   let fxAnim = 0;
   let fxHideTimer = 0;
@@ -837,6 +853,7 @@
       }
     }
     initHorses();
+    initCreature();
     resetLandmarkFxState();
     hideCaughtFx();
     endBike();
@@ -1781,6 +1798,9 @@
   }
 
   const HORSE_COLORS = ["#f3dd9a", "#e2c06a", "#cda56a", "#f7e8c4"];
+  const HORSE_BASE_SPEED = 0.85;
+  const CREATURE_SPEED = HORSE_BASE_SPEED * 3; // 2.55、うまの 3ばい
+  const CREATURE_SIZE = 2;
 
   function cellInFill(x, y) {
     return !!(level && level.areaFillCells && level.areaFillCells.has(x + "," + y));
@@ -1978,6 +1998,148 @@
   function drawHorses() {
     if (!horses.length) return;
     for (const h of horses) drawWalkingHorse(h);
+  }
+
+  function creatureTileAllowed(tx, ty) {
+    if (!level || !level.noEnemy) return false;
+    if (!level.noEnemy.has(tx + "," + ty)) return false;
+    const g = level.racecourseGate;
+    if (g && tx === g.x && ty === g.y) return false;
+    return true;
+  }
+
+  function creatureFootprintOk(x, y) {
+    const size = CREATURE_SIZE;
+    const x0 = Math.floor(x + 1e-6);
+    const y0 = Math.floor(y + 1e-6);
+    const x1 = Math.floor(x + size - 1e-6);
+    const y1 = Math.floor(y + size - 1e-6);
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (!creatureTileAllowed(tx, ty)) return false;
+      }
+    }
+    return true;
+  }
+
+  function creatureValidDirs(x, y) {
+    const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+    const ix = Math.round(x), iy = Math.round(y);
+    return dirs.filter((d) => creatureFootprintOk(ix + d.x, iy + d.y));
+  }
+
+  function pickCreatureDir() {
+    if (!creature) return;
+    const opts = creatureValidDirs(creature.x, creature.y);
+    if (!opts.length) { creature.dir = { x: 0, y: 0 }; return; }
+    const rev = creature.dir
+      ? opts.filter((d) => d.x !== -creature.dir.x || d.y !== -creature.dir.y)
+      : opts;
+    const pool = rev.length ? rev : opts;
+    creature.dir = pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function initCreature() {
+    creature = null;
+    if (!level || !level.noEnemy || level.noEnemy.size < 8) return;
+    const gate = level.racecourseGate || { x: 42, y: 34 };
+    let best = null, bestScore = -1e9;
+    const cx = 60, cy = 18;
+    for (const k of level.noEnemy) {
+      const p = k.split(",");
+      const x = +p[0], y = +p[1];
+      if (!creatureFootprintOk(x, y)) continue;
+      const dGate = Math.abs(x - gate.x) + Math.abs(y - gate.y);
+      if (dGate < 6) continue;
+      const dMid = -Math.abs(x - cx) - Math.abs(y - cy);
+      const score = dGate * 0.15 + dMid;
+      if (score > bestScore) { bestScore = score; best = { x, y }; }
+    }
+    if (!best) return;
+    creature = {
+      x: best.x,
+      y: best.y,
+      dir: { x: 1, y: 0 },
+      speed: CREATURE_SPEED,
+      phase: 0,
+    };
+    if (!creatureFootprintOk(creature.x + 1, creature.y)) pickCreatureDir();
+  }
+
+  function updateCreature(dt) {
+    if (!creature) return;
+    creature.phase += dt * 8;
+    const speed = creature.speed || CREATURE_SPEED;
+    if (!creature.dir || (!creature.dir.x && !creature.dir.y)) pickCreatureDir();
+    if (!creature.dir || (!creature.dir.x && !creature.dir.y)) return;
+    const nx = creature.x + creature.dir.x * speed * dt;
+    const ny = creature.y + creature.dir.y * speed * dt;
+    if (creatureFootprintOk(nx, ny)) {
+      creature.x = nx;
+      creature.y = ny;
+      const rx = Math.round(creature.x), ry = Math.round(creature.y);
+      if (Math.abs(creature.x - rx) < 0.08 && Math.abs(creature.y - ry) < 0.08) {
+        if (Math.random() < 0.18) pickCreatureDir();
+      }
+    } else {
+      creature.x = Math.round(creature.x);
+      creature.y = Math.round(creature.y);
+      pickCreatureDir();
+    }
+  }
+
+  function drawCreatureFallback(px, py, size) {
+    const s = size / 2;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.fillStyle = "#efe6d8";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * 0.86, s * 0.92, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1a1210";
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.28, -s * 0.12, s * 0.18, s * 0.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(s * 0.28, -s * 0.12, s * 0.18, s * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f4eee8";
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.28, -s * 0.12, s * 0.11, s * 0.12, 0, 0, Math.PI * 2);
+    ctx.ellipse(s * 0.28, -s * 0.12, s * 0.11, s * 0.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#5a2018";
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.28, -s * 0.1, s * 0.05, s * 0.06, 0, 0, Math.PI * 2);
+    ctx.ellipse(s * 0.28, -s * 0.1, s * 0.05, s * 0.06, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#1a1210";
+    ctx.lineWidth = Math.max(2, s * 0.08);
+    ctx.beginPath();
+    ctx.arc(0, s * 0.22, s * 0.42, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCreature() {
+    if (!creature) return;
+    const ox = -camX * tile, oy = -camY * tile;
+    const bob = Math.sin(creature.phase) * tile * 0.06;
+    const cx = creature.x + CREATURE_SIZE / 2;
+    const cy = creature.y + CREATURE_SIZE / 2;
+    const px = ox + cx * tile;
+    const py = oy + cy * tile + bob;
+    const size = CREATURE_SIZE * tile;
+    if (px < -size || py < -size || px > viewW + size || py > viewH + size) return;
+    if (creatureImgReady && creatureImg) {
+      const ratio = creatureImg.height / Math.max(1, creatureImg.width);
+      let dw = size, dh = dw * ratio;
+      if (dh > size) { dh = size; dw = dh / ratio; }
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.drawImage(creatureImg, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+      return;
+    }
+    drawCreatureFallback(px, py, size);
   }
 
   function drawAreaLabels() {
@@ -2415,6 +2577,7 @@
     drawHorses();
     drawDots();
     drawLandmarks();
+    drawCreature();
     for (const e of enemies) drawEnemy(e);
     drawPlayer();
     drawMinimap();
@@ -2434,6 +2597,7 @@
     }
     if (mode === "play" && level) {
       updateHorses(dt);
+      updateCreature(dt);
       if (dying) {
         afterDeath(dt);
       } else {
@@ -2598,6 +2762,39 @@
     horseImageReady() { return !!horseImgReady; },
     getHorses() {
       return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop }));
+    },
+    creatureImageReady() { return !!creatureImgReady; },
+    getCreature() {
+      if (!creature) return null;
+      const x0 = Math.floor(creature.x + 1e-6);
+      const y0 = Math.floor(creature.y + 1e-6);
+      return {
+        x: creature.x,
+        y: creature.y,
+        speed: creature.speed,
+        horseBaseSpeed: HORSE_BASE_SPEED,
+        size: CREATURE_SIZE,
+        dir: creature.dir,
+        footprint: [
+          { x: x0, y: y0 },
+          { x: x0 + 1, y: y0 },
+          { x: x0, y: y0 + 1 },
+          { x: x0 + 1, y: y0 + 1 },
+        ],
+      };
+    },
+    placeCreature(x, y) {
+      if (!creature) return false;
+      if (!creatureFootprintOk(x, y)) return false;
+      creature.x = x;
+      creature.y = y;
+      return true;
+    },
+    setCreatureDir(name) {
+      const d = DIRS[name];
+      if (!creature || !d) return false;
+      creature.dir = { x: d.x, y: d.y };
+      return true;
     },
     getFxState() {
       return {
@@ -2811,6 +3008,7 @@
         mouth += dt;
         if (mode === "play" && level) {
           updateHorses(dt);
+      updateCreature(dt);
           if (dying) {
             afterDeath(dt);
           } else {
