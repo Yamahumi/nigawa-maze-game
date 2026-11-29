@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "28";
+  const ASSET_VER = "29";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -405,6 +405,7 @@
 
   function endBike() {
     bikeT = 0;
+    if (powerT <= 0 && bikeT <= 0) eatStreak = 0;
     updateBikeHud();
   }
 
@@ -413,6 +414,12 @@
     bikeWheel = 0;
     showMsg("じてんしゃに のった！", 1.6);
     updateBikeHud();
+    // パワーと おなじで、てきは むきを かえて にげはじめる
+    if (enemies) {
+      for (const e of enemies) {
+        if (!e.eaten) e.dir = opposite(e.dir) || e.dir;
+      }
+    }
   }
 
   function tickBike(dt) {
@@ -521,7 +528,6 @@
     dying = true;
     dieT = CAUGHT_SECS;
     if (train && train.riding) endRide();
-    endBike();
     sfx.hit();
     showMsg("いてて！", 1.1);
     playCaughtFx(lives <= 1);
@@ -969,6 +975,9 @@
     while (left > 1e-8) {
       const slice = Math.min(left, maxStep / Math.max(speed, 0.01));
       updatePlayerSlice(slice, speed);
+      // じてんしゃは はやいので、うごく途中でも あたったか みる
+      collide();
+      if (dying) return;
       left -= slice;
     }
   }
@@ -1110,8 +1119,8 @@
   function targetFor(e) {
     const px = Math.round(player.x), py = Math.round(player.y);
     if (e.eaten) return e.home;
-    if (powerT > 0) {
-      // にげる
+    if (frightActive()) {
+      // にげる（パワーでも じてんしゃでも）
       return { x: e.corner.x, y: e.corner.y, flee: true };
     }
     // こどもがけいばじょうの中にいるときは、いりぐちによらず そとをあるく
@@ -1168,7 +1177,7 @@
         if (dist > bestD) { bestD = dist; best = d; }
       }
       e.dir = best;
-    } else if (e.id === "random" && !e.eaten && powerT <= 0) {
+    } else if (e.id === "random" && !e.eaten && !frightActive()) {
       e.dir = opts[Math.floor(Math.random() * opts.length)] || e.dir;
     } else if (tgt) {
       e.dir = pickClosest(opts, e, tgt.x, tgt.y) || e.dir;
@@ -1179,12 +1188,12 @@
 
   function updateEnemies(dt) {
     if (debugFreezeEnemies) return;
-    const scatterCycle = !powerT && graceT <= 0 && (Math.floor((performance.now() / 1000) % 16) < 4);
+    const scatterCycle = !frightActive() && graceT <= 0 && (Math.floor((performance.now() / 1000) % 16) < 4);
     for (const e of enemies) {
       const who = e.eaten ? "eyes" : "enemy";
       const speed = e.eaten
         ? ENEMY_SPEED.eyes
-        : powerT > 0
+        : frightActive()
           ? ENEMY_SPEED.fright
           : graceT > 0
             ? ENEMY_SPEED.grace
@@ -1221,6 +1230,22 @@
     }
   }
 
+  function frightActive() {
+    return powerT > 0 || bikeT > 0;
+  }
+
+  function eatEnemy(e) {
+    if (!e || e.eaten) return 0;
+    e.eaten = true;
+    const pts = EAT_POINTS[Math.min(eatStreak, EAT_POINTS.length - 1)];
+    eatStreak += 1;
+    score += pts;
+    showMsg("やった！ +" + pts, 1.1);
+    sfx.eat();
+    updateHud();
+    return pts;
+  }
+
   function collide() {
     if (debugInvincible || dying || mode !== "play") return;
     const hitR = 0.42; // すこし やさしめ
@@ -1232,14 +1257,9 @@
         if (dx < -level.w / 2) dx += level.w;
       }
       if (dx * dx + dy * dy > hitR * hitR) continue;
-      if (powerT > 0) {
-        e.eaten = true;
-        const pts = EAT_POINTS[Math.min(eatStreak, EAT_POINTS.length - 1)];
-        eatStreak += 1;
-        score += pts;
-        showMsg("やった！ +" + pts, 1.1);
-        sfx.eat();
-        updateHud();
+      if (frightActive()) {
+        // じてんしゃでも パワーでも、てきを たべて めだまに する
+        eatEnemy(e);
       } else if (graceT <= 0) {
         beginCaught();
         break;
@@ -2763,8 +2783,9 @@
     const py = oy + (e.y + 0.5) * tile;
     if (px < -tile || py < -tile * 1.2 || px > viewW + tile || py > viewH + tile) return;
     const r = tile * 0.4;
-    const frightened = powerT > 0 && !e.eaten;
-    const blink = frightened && powerT < 2.2 && Math.floor(flash * 8) % 2 === 0;
+    const frightened = frightActive() && !e.eaten;
+    const frightT = Math.max(powerT, bikeT);
+    const blink = frightened && frightT < 2.2 && Math.floor(flash * 8) % 2 === 0;
     let body = poopBrown(e.id);
     if (frightened) body = blink ? "#fff4d0" : "#8ec6ff";
     const bounce = (e.eaten || prefersReducedMotion()) ? 0 : Math.sin(flash * 7 + poopPhase(e)) * r * 0.14;
@@ -2862,7 +2883,7 @@
     ctx.fill();
     for (const e of enemies) {
       if (e.eaten) continue;
-      ctx.fillStyle = powerT > 0 ? "#6aa8ff" : POOP_BROWN;
+      ctx.fillStyle = frightActive() ? "#6aa8ff" : POOP_BROWN;
       ctx.beginPath();
       ctx.arc(x0 + (e.x + 0.5) * sx, y0 + (e.y + 0.5) * sy, 2.4, 0, Math.PI * 2);
       ctx.fill();
@@ -2947,7 +2968,7 @@
         tickBike(dt);
         if (powerT > 0) {
           powerT -= dt;
-          if (powerT <= 0) eatStreak = 0;
+          if (powerT <= 0 && bikeT <= 0) eatStreak = 0;
         }
         updatePlayer(dt);
         if (mode === "play") {
@@ -3264,11 +3285,18 @@
         graceT: graceT,
         enemySpeeds: { ...ENEMY_SPEED },
         playerSpeed: PLAYER_SPEED,
+        score: score,
+        eatStreak: eatStreak,
+        powerT: powerT,
+        bikeT: bikeT,
+        dying: !!dying,
         enemies: enemies.map((en) => ({
           id: en.id,
           x: en.x,
           y: en.y,
           dir: en.dir && en.dir.name,
+          eaten: !!en.eaten,
+          home: en.home ? { x: en.home.x, y: en.home.y } : null,
         })),
       };
     },
@@ -3407,6 +3435,7 @@
         bikeT: bikeT,
         percent: bikePercent(),
         active: bikeT > 0,
+        frightActive: frightActive(),
         speed: currentPlayerSpeed(),
         baseSpeed: PLAYER_SPEED,
         occupying: occupyingLm,
@@ -3418,12 +3447,15 @@
       };
     },
     startBike() { startBike(); return this.getBikeState(); },
-    setPower(t) { powerT = Math.max(0, t || 0); if (powerT <= 0) eatStreak = 0; },
+    setPower(t) { powerT = Math.max(0, t || 0); if (powerT <= 0 && bikeT <= 0) eatStreak = 0; },
+    setGrace(t) { graceT = Math.max(0, t || 0); },
     setFlash(t) { flash = t || 0; },
     placeEnemy(i, x, y, dir) {
       const e = enemies[i];
       if (!e) return false;
       e.x = x; e.y = y;
+      e.eaten = false;
+      e.passedThisTile = false;
       if (dir && DIRS[dir]) e.dir = DIRS[dir];
       return true;
     },
@@ -3462,7 +3494,7 @@
             tickBike(dt);
             if (powerT > 0) {
               powerT -= dt;
-              if (powerT <= 0) eatStreak = 0;
+              if (powerT <= 0 && bikeT <= 0) eatStreak = 0;
             }
             updatePlayer(dt);
             if (mode === "play") {
