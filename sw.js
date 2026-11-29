@@ -1,38 +1,78 @@
-const CACHE = "maze-chase-v22";
+const CACHE = "maze-chase-v23";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css",
-  "./game.js",
-  "./nigawa-maze.json",
-  "./manifest.json",
-  "./icon.png",
-  "./icon-192.png",
-  "./icon-512.png",
-  "./apple-touch-icon.png",
-  "./horse.png",
-  "./creature.png"
+  "./style.css?v=23",
+  "./game.js?v=23",
+  "./nigawa-maze.json?v=23",
+  "./manifest.json?v=23",
+  "./icon.png?v=23",
+  "./icon-192.png?v=23",
+  "./icon-512.png?v=23",
+  "./apple-touch-icon.png?v=23",
+  "./horse.png?v=23",
+  "./creature.png?v=23"
 ];
 
+function isNetworkFirst(req) {
+  if (req.mode === "navigate") return true;
+  const dest = req.destination;
+  if (dest === "document" || dest === "script" || dest === "style" || dest === "manifest") return true;
+  try {
+    const path = new URL(req.url).pathname;
+    return /\.(html|js|css|json)$/.test(path) || path.endsWith("/");
+  } catch (e) {
+    return false;
+  }
+}
+
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()).catch((err) => {
+      console.error("sw install failed", String(err));
+      throw err;
+    })
+  );
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    const hadOld = keys.some((k) => k !== CACHE);
+    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+    // 古いキャッシュがあったときだけ、旧ページを読み直す（初回インストールではやらない）
+    if (hadOld) {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      await Promise.all(windows.map((c) => {
+        if (typeof c.navigate === "function") return c.navigate(c.url);
+        return Promise.resolve();
+      }));
+    }
+  })());
 });
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
+  if (isNetworkFirst(req)) {
+    e.respondWith(
+      fetch(req).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy));
+        }
+        return res;
+      }).catch(() => caches.match(req).then((hit) => hit || caches.match("./index.html")))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-      const copy = res.clone();
-      if (res.ok) caches.open(CACHE).then((c) => c.put(req, copy));
+      if (res && res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(req, copy));
+      }
       return res;
     }).catch(() => caches.match("./index.html")))
   );

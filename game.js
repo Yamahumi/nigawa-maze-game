@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const ASSET_VER = "23";
+  const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
   const ENEMY_SPEED = { chase: 1.65, ambush: 1.57, random: 1.38, patrol: 1.49, fright: 1.05, eyes: 5.4, grace: 0.65 };
@@ -187,7 +189,7 @@
       if (typeof mode !== "undefined" && mode) draw();
     };
     img.onerror = () => { horseImgReady = false; };
-    img.src = "horse.png";
+    img.src = "horse.png" + ASSET_Q;
   }
   loadHorseImage();
   let creature = null;
@@ -203,7 +205,7 @@
       if (typeof mode !== "undefined" && mode) draw();
     };
     img.onerror = () => { creatureImgReady = false; };
-    img.src = "creature.png";
+    img.src = "creature.png" + ASSET_Q;
   }
   loadCreatureImage();
   let lmFxAt = new Map();
@@ -1758,28 +1760,6 @@
     return true;
   }
 
-  function drawHorseIcon(x, y, s) {
-    if (drawHorseSprite(x, y, Math.max(s * 2.4, tile * 0.95), -1)) return;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = "#fff6d8";
-    ctx.strokeStyle = "rgba(8,16,36,0.85)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(0, s * 0.05, s * 0.55, s * 0.32, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(s * 0.48, -s * 0.28, s * 0.22, s * 0.18, -0.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillRect(-s * 0.4, s * 0.2, s * 0.12, s * 0.38);
-    ctx.fillRect(-s * 0.08, s * 0.2, s * 0.12, s * 0.38);
-    ctx.fillRect(s * 0.18, s * 0.2, s * 0.12, s * 0.38);
-    ctx.fillRect(s * 0.38, s * 0.2, s * 0.12, s * 0.38);
-    ctx.restore();
-  }
-
   const HORSE_COLORS = ["#f3dd9a", "#e2c06a", "#cda56a", "#f7e8c4"];
   const HORSE_BASE_SPEED = 0.85;
   const HORSE_DRAW_TILES = 1;
@@ -2741,7 +2721,22 @@
   }
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    let swReloading = false;
+    // すでに SW があるときだけ、新しい SW が制御を取ったら 1回リロードする
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (swReloading) return;
+        swReloading = true;
+        location.reload();
+      });
+    }
+    navigator.serviceWorker.register("sw.js" + ASSET_Q, { updateViaCache: "none" }).then((reg) => {
+      const upd = () => { try { reg.update(); } catch (err) {} };
+      upd();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") upd();
+      });
+    }).catch(() => {});
   }
 
   window.__mazeDebug = {
@@ -2752,6 +2747,7 @@
       playLandmarkFx(lm);
       return true;
     },
+    assetVer() { return ASSET_VER; },
     horseImageReady() { return !!horseImgReady; },
     getHorses() {
       return horses.map((h) => ({ x: h.x, y: h.y, face: h.face, speed: h.speed, onLoop: !!h.loop, drawTiles: HORSE_DRAW_TILES }));
@@ -3040,7 +3036,7 @@
     }
   }
 
-  fetch("nigawa-maze.json")
+  fetch("nigawa-maze.json" + ASSET_Q)
     .then((r) => {
       if (!r.ok) throw new Error("maze json " + r.status);
       return r.json();
