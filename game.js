@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "31";
+  const ASSET_VER = "32";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -193,6 +193,8 @@
   }
   loadHorseImage();
   let creature = null;
+  let creatureFormT = 0;
+  let creatureFormTouching = false;
   let creatureOrigins = [];
   let creatureOriginSet = new Set();
   let train = null;
@@ -529,6 +531,7 @@
     if (dying || mode !== "play") return false;
     dying = true;
     dieT = CAUGHT_SECS;
+    clearCreatureForm();
     if (train && train.riding) endRide();
     sfx.hit();
     showMsg("いてて！", 1.1);
@@ -808,6 +811,7 @@
     inRacecourse = false;
     if (train) { train.riding = false; train.cooldown = 0; train.ignore = null; }
     endBike();
+    clearCreatureForm();
     camX = player.x;
     camY = player.y;
   }
@@ -1804,7 +1808,11 @@
   const CREATURE_SPEED = PLAYER_SPEED * 1.25; // 6.375 ≒ 6.4、あるくはやさ(5.1)の 1.25ばい。じてんしゃ(10.2)よりおそい
   const CREATURE_SIZE = 3;
   const CREATURE_NAME = "オロチマル";
-  const CREATURE_MODE_SECS = 2;
+  const CREATURE_CHASE_SECS = 2;
+  const CREATURE_RANDOM_SECS = 1;
+  const CREATURE_CYCLE_SECS = CREATURE_CHASE_SECS + CREATURE_RANDOM_SECS;
+  const CREATURE_FORM_SECS = 10;
+  const CREATURE_FORM_MSG = "オロチマルに なった！";
 
   function cellInFill(x, y) {
     return !!(level && level.areaFillCells && level.areaFillCells.has(x + "," + y));
@@ -2153,13 +2161,33 @@
     creature.dir = pool[Math.floor(Math.random() * pool.length)];
   }
 
+  function applyCreatureFormMode() {
+    if (!creature || creatureFormT <= 0) return;
+    if (creature.mode !== "random") {
+      creature.mode = "random";
+      pickCreatureDir();
+    }
+  }
+
   function tickCreatureMode(dt) {
-    const prev = creature.mode || "random";
+    if (!creature) return;
+    // プレイヤーがオロチマルの間は、周期を止めてランダムモードだけにする
+    if (creatureFormT > 0) {
+      applyCreatureFormMode();
+      return;
+    }
+    const prev = creature.mode || "chase";
     creature.lifeT = (creature.lifeT || 0) + dt;
-    const slot = Math.floor(creature.lifeT / CREATURE_MODE_SECS + 1e-9);
-    creature.mode = (slot % 2 === 0) ? "random" : "chase";
-    creature.modeT = creature.lifeT - slot * CREATURE_MODE_SECS;
-    if ((creature.mode || "random") !== prev) {
+    const adj = creature.lifeT + 1e-9;
+    const cycleT = adj - Math.floor(adj / CREATURE_CYCLE_SECS) * CREATURE_CYCLE_SECS;
+    if (cycleT < CREATURE_CHASE_SECS) {
+      creature.mode = "chase";
+      creature.modeT = Math.max(0, cycleT);
+    } else {
+      creature.mode = "random";
+      creature.modeT = Math.max(0, cycleT - CREATURE_CHASE_SECS);
+    }
+    if ((creature.mode || "chase") !== prev) {
       const old = creature.dir ? { x: creature.dir.x, y: creature.dir.y } : { x: 0, y: 0 };
       pickCreatureDir();
       if (creature.dir && (creature.dir.x || creature.dir.y)) {
@@ -2198,7 +2226,7 @@
       dir: { x: 1, y: 0 },
       speed: CREATURE_SPEED,
       phase: 0,
-      mode: "random",
+      mode: "chase",
       modeT: 0,
       lifeT: 0,
       goal: null,
@@ -2228,6 +2256,54 @@
       creature.x = Math.round(creature.x);
       creature.y = Math.round(creature.y);
       pickCreatureDir();
+    }
+  }
+
+  function playerHitsCreature() {
+    if (!creature || !player) return false;
+    const px = player.x + 0.5, py = player.y + 0.5;
+    return px >= creature.x && px <= creature.x + CREATURE_SIZE &&
+      py >= creature.y && py <= creature.y + CREATURE_SIZE;
+  }
+
+  function clearCreatureForm() {
+    const was = creatureFormT > 0;
+    creatureFormT = 0;
+    creatureFormTouching = false;
+    if (was && creature) tickCreatureMode(0);
+  }
+
+  function tickCreatureForm(dt) {
+    if (dying || !player || !creature) {
+      if (dying) clearCreatureForm();
+      return;
+    }
+    if (playerHitsCreature()) {
+      const fresh = !creatureFormTouching || creatureFormT <= 0;
+      creatureFormT = CREATURE_FORM_SECS;
+      creatureFormTouching = true;
+      if (fresh) showMsg(CREATURE_FORM_MSG, 2.0);
+      applyCreatureFormMode();
+    } else {
+      creatureFormTouching = false;
+      if (creatureFormT > 0) {
+        creatureFormT -= dt;
+        if (creatureFormT <= 0) {
+          creatureFormT = 0;
+          tickCreatureMode(0);
+        }
+      }
+    }
+  }
+
+  function drawCreatureSpriteAt(dx, dy, size) {
+    if (creatureImgReady && creatureImg) {
+      const ratio = creatureImg.height / Math.max(1, creatureImg.width);
+      let dw = size, dh = dw * ratio;
+      if (dh > size) { dh = size; dw = dh / ratio; }
+      ctx.drawImage(creatureImg, dx - dw / 2, dy - dh / 2, dw, dh);
+    } else {
+      drawCreatureFallback(dx, dy, size);
     }
   }
 
@@ -2660,7 +2736,7 @@
     ctx.closePath();
   }
 
-  function drawPlayerOnBike(r, face) {
+  function drawPlayerOnBike(r, face, orochiRider) {
     // 左むきだけよこ反転。うえ・したでもじてんしゃのよこ絵のまま。
     if (face === DIRS.left) ctx.scale(-1, 1);
     const tilt = face === DIRS.up ? -0.18 : face === DIRS.down ? 0.18 : 0;
@@ -2727,16 +2803,25 @@
     ctx.beginPath();
     ctx.ellipse(seat.x, seat.y + r * 0.04, r * 0.22, r * 0.08, 0, 0, Math.PI * 2);
     ctx.fill();
-    // rider (yellow character on top)
+    // rider (yellow character, or オロチマル when transformed)
     const rr = r * 0.72;
-    ctx.fillStyle = "#ffe14a";
-    ctx.beginPath();
-    ctx.arc(seat.x, seat.y - rr * 0.72, rr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#203060";
-    ctx.beginPath();
-    ctx.arc(seat.x + rr * 0.22, seat.y - rr * 0.95, rr * 0.15, 0, Math.PI * 2);
-    ctx.fill();
+    const riderY = seat.y - rr * 0.72;
+    if (orochiRider) {
+      ctx.save();
+      ctx.translate(seat.x, riderY);
+      if (face === DIRS.left) ctx.scale(-1, 1); // 顔は反転しない
+      drawCreatureSpriteAt(0, 0, tile * 1.15);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#ffe14a";
+      ctx.beginPath();
+      ctx.arc(seat.x, riderY, rr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#203060";
+      ctx.beginPath();
+      ctx.arc(seat.x + rr * 0.22, seat.y - rr * 0.95, rr * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function drawBikePercent(px, py) {
@@ -2782,9 +2867,14 @@
       if (bikeT <= 2 && Math.floor(flash * 8) % 2 === 0) {
         ctx.globalAlpha = 0.28;
       }
-      drawPlayerOnBike(r, face);
+      drawPlayerOnBike(r, face, creatureFormT > 0);
       ctx.restore();
       drawBikePercent(px, py);
+      return;
+    }
+    if (!dying && creatureFormT > 0) {
+      drawCreatureSpriteAt(0, 0, tile * 1.2);
+      ctx.restore();
       return;
     }
     // 左むきは回転せずよこに反転（目は上のまま）
@@ -3117,6 +3207,7 @@
           updateEnemies(dt);
           collide();
         }
+        tickCreatureForm(dt);
       }
     }
     draw();
@@ -3356,10 +3447,17 @@
         size: CREATURE_SIZE,
         name: CREATURE_NAME,
         dir: creature.dir,
-        mode: creature.mode || "random",
+        mode: creature.mode || "chase",
         modeT: creature.modeT || 0,
         lifeT: creature.lifeT || 0,
-        modeSecs: CREATURE_MODE_SECS,
+        chaseSecs: CREATURE_CHASE_SECS,
+        randomSecs: CREATURE_RANDOM_SECS,
+        cycleSecs: CREATURE_CYCLE_SECS,
+        formT: creatureFormT,
+        formSecs: CREATURE_FORM_SECS,
+        formActive: creatureFormT > 0,
+        cyclePaused: creatureFormT > 0,
+        overlapping: playerHitsCreature(),
         center: { x: creature.x + CREATURE_SIZE / 2, y: creature.y + CREATURE_SIZE / 2 },
         goal: creature.goal ? { x: creature.goal.x, y: creature.goal.y } : null,
         footprint: (() => {
@@ -3388,10 +3486,31 @@
       if (!creature) return false;
       creature.mode = mode === "chase" ? "chase" : "random";
       creature.modeT = t != null ? Math.max(0, t) : (creature.modeT || 0);
-      const base = creature.mode === "chase" ? CREATURE_MODE_SECS : 0;
+      const base = creature.mode === "chase" ? 0 : CREATURE_CHASE_SECS;
       creature.lifeT = base + creature.modeT;
       pickCreatureDir();
       return creature.mode;
+    },
+    getCreatureForm() {
+      return {
+        t: creatureFormT,
+        active: creatureFormT > 0,
+        secs: CREATURE_FORM_SECS,
+        touching: creatureFormTouching,
+        overlapping: playerHitsCreature(),
+        msg: el.message ? el.message.textContent : "",
+        msgT: msgT,
+      };
+    },
+    setCreatureForm(t) {
+      creatureFormT = Math.max(0, t || 0);
+      if (creatureFormT <= 0) {
+        creatureFormTouching = false;
+        if (creature) tickCreatureMode(0);
+      } else {
+        applyCreatureFormMode();
+      }
+      return creatureFormT;
     },
     getFxState() {
       return {
@@ -3658,6 +3777,7 @@
               updateEnemies(dt);
               collide();
             }
+            tickCreatureForm(dt);
             if (!debugFreezeCam) updateCamera();
           }
         }
