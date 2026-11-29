@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const ASSET_VER = "23";
+  const ASSET_VER = "24";
   const ASSET_Q = "?v=" + ASSET_VER;
   const LIVES0 = 5;
   const PLAYER_SPEED = 5.1;
@@ -193,6 +193,7 @@
   }
   loadHorseImage();
   let creature = null;
+  let train = null;
   let creatureImg = null;
   let creatureImgReady = false;
 
@@ -519,6 +520,7 @@
     if (dying || mode !== "play") return false;
     dying = true;
     dieT = CAUGHT_SECS;
+    if (train && train.riding) endRide();
     endBike();
     sfx.hit();
     showMsg("いてて！", 1.1);
@@ -796,6 +798,7 @@
     dying = false;
     dieT = 0;
     inRacecourse = false;
+    if (train) { train.riding = false; train.cooldown = 0; train.ignore = null; }
     endBike();
     camX = player.x;
     camY = player.y;
@@ -856,6 +859,7 @@
     }
     initHorses();
     initCreature();
+    initTrain();
     resetLandmarkFxState();
     hideCaughtFx();
     endBike();
@@ -954,6 +958,11 @@
   // 直進中はマス中心にスナップし直さない（毎フレーム引き戻されて動けなくなるのを防ぐ）
   function updatePlayer(dt) {
     if (dying) return;
+    if (train && train.riding) {
+      // でんしゃに のっている間は、のりものが はこぶ（とちゅうの エサは とれる）
+      collectAtPlayer();
+      return;
+    }
     const speed = currentPlayerSpeed();
     const maxStep = 0.3;
     let left = dt;
@@ -1021,6 +1030,10 @@
       if (player.x >= level.w - 0.5) player.x -= level.w;
     }
 
+    collectAtPlayer();
+  }
+
+  function collectAtPlayer() {
     const tx = Math.round(player.x), ty = Math.round(player.y);
     if (nearCenter(player, 0.35)) {
       const k = tx + "," + ty;
@@ -2118,6 +2131,333 @@
     ctx.fillText(CREATURE_NAME, px, py - size / 2 - tile * 0.06);
   }
 
+  // ------- でんしゃ（こどもの のりもの） -------
+  const TRAIN_RECT = { x: 58, y: 27, w: 15, h: 6 };
+  const TRAIN_LEN = 3;
+  const TRAIN_SPEED_MULT = 1.5;
+  const TRAIN_SPEED = PLAYER_SPEED * TRAIN_SPEED_MULT; // 7.65、あるくはやさ(5.1)の 1.5ばい
+  const TRAIN_BOARD_R = 0.8;
+  const TRAIN_COOLDOWN = 1.5;
+  const TRAIN_COLORS = ["#ff6b6b", "#ffd24a", "#59c7ff"];
+
+  function buildTrainCurve(r) {
+    const x0 = r.x, y0 = r.y, x1 = r.x + r.w - 1, y1 = r.y + r.h - 1;
+    const pts = [];
+    const step = 0.05;
+    const P = Math.PI;
+    function line(ax, ay, bx, by) {
+      const len = Math.hypot(bx - ax, by - ay);
+      const n = Math.max(1, Math.round(len / step));
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        pts.push({ x: ax + (bx - ax) * t, y: ay + (by - ay) * t });
+      }
+    }
+    function arc(cx, cy, a0, a1) {
+      const n = Math.max(2, Math.round(Math.abs(a1 - a0) / step));
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (a1 - a0) * (i / n);
+        pts.push({ x: cx + Math.cos(a), y: cy + Math.sin(a) });
+      }
+    }
+    // まわりかたは とけいまわり。かどは まるく。
+    line(x0 + 1, y0, x1 - 1, y0);
+    arc(x1 - 1, y0 + 1, -P / 2, 0);
+    line(x1, y0 + 1, x1, y1 - 1);
+    arc(x1 - 1, y1 - 1, 0, P / 2);
+    line(x1 - 1, y1, x0 + 1, y1);
+    arc(x0 + 1, y1 - 1, P / 2, P);
+    line(x0, y1 - 1, x0, y0 + 1);
+    arc(x0 + 1, y0 + 1, P, (3 * P) / 2);
+    const n = pts.length;
+    const cum = [0];
+    for (let i = 1; i <= n; i++) {
+      const a = pts[i - 1], b = pts[i % n];
+      cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    return { pts, cum, L: cum[n], n };
+  }
+
+  function curveAt(c, s) {
+    let t = s % c.L;
+    if (t < 0) t += c.L;
+    let lo = 0, hi = c.n;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (c.cum[mid] <= t) lo = mid; else hi = mid;
+    }
+    const a = c.pts[lo], b = c.pts[(lo + 1) % c.n];
+    const seg = c.cum[lo + 1] - c.cum[lo] || 1;
+    const u = (t - c.cum[lo]) / seg;
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+  }
+
+  function curveHeading(c, s) {
+    const a = curveAt(c, s - 0.25), b = curveAt(c, s + 0.25);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const m = Math.hypot(dx, dy) || 1;
+    return { x: dx / m, y: dy / m };
+  }
+
+  function carS(i) { return train.s - i * 1.0; }
+  function carPos(i) { return curveAt(train.curve, carS(i)); }
+  function carHeading(i) { return curveHeading(train.curve, carS(i)); }
+
+  function initTrain() {
+    train = null;
+    if (!level || !level.noEnemy || !level.noEnemy.size) return;
+    const r = TRAIN_RECT;
+    const ring = [];
+    for (let x = r.x; x < r.x + r.w; x++) { ring.push([x, r.y]); ring.push([x, r.y + r.h - 1]); }
+    for (let y = r.y + 1; y < r.y + r.h - 1; y++) { ring.push([r.x, y]); ring.push([r.x + r.w - 1, y]); }
+    const gate = level.racecourseGate;
+    for (const t of ring) {
+      if (!level.noEnemy.has(t[0] + "," + t[1])) return;
+      if (isWallFor(level, t[0], t[1], "player")) return;
+      if (gate && t[0] === gate.x && t[1] === gate.y) return;
+    }
+    const curve = buildTrainCurve(r);
+    // レールの ひだり・みぎ と まくらぎ（がぞうよう）
+    const rails = [[], []];
+    for (let i = 0; i < curve.n; i += 2) {
+      const p = curve.pts[i];
+      const h = curveHeading(curve, curve.cum[i]);
+      rails[0].push({ x: p.x - h.y * 0.2, y: p.y + h.x * 0.2 });
+      rails[1].push({ x: p.x + h.y * 0.2, y: p.y - h.x * 0.2 });
+    }
+    const sleepers = [];
+    const nSl = Math.round(curve.L / 0.5);
+    for (let i = 0; i < nSl; i++) {
+      const sl = (i * curve.L) / nSl;
+      const p = curveAt(curve, sl);
+      const h = curveHeading(curve, sl);
+      sleepers.push({ x: p.x, y: p.y, nx: -h.y, ny: h.x });
+    }
+    train = {
+      rect: { x: r.x, y: r.y, w: r.w, h: r.h },
+      ring,
+      tiles: new Set(ring.map((t) => t[0] + "," + t[1])),
+      curve,
+      rails,
+      sleepers,
+      s: 9,
+      speed: TRAIN_SPEED,
+      riding: false,
+      rideCar: 0,
+      cooldown: 0,
+      ignore: null,
+    };
+  }
+
+  function boardTrain(i) {
+    train.riding = true;
+    train.rideCar = i;
+    train.ignore = wantDir ? { name: wantDir.name, source: inputSource || null } : null;
+    player.dir = null;
+    showMsg("のった！", 1.4);
+    sfx.arrive();
+  }
+
+  function endRide() {
+    if (!train) return;
+    train.riding = false;
+    train.ignore = null;
+  }
+
+  function getOffTrain(dir) {
+    const p = carPos(train.rideCar);
+    const cx = Math.round(p.x), cy = Math.round(p.y);
+    const R = train.rect;
+    const walk = (x, y) => !isWallFor(level, x, y, "player");
+    const onTrack = (x, y) => train.tiles.has(x + "," + y);
+    const inside = (x, y) => x > R.x && x < R.x + R.w - 1 && y > R.y && y < R.y + R.h - 1;
+    const perps = DIR_LIST.filter((d) => d.x * dir.x + d.y * dir.y === 0);
+    perps.sort((a, b) => (inside(cx + b.x, cy + b.y) ? 1 : 0) - (inside(cx + a.x, cy + a.y) ? 1 : 0));
+    const opp = DIR_LIST.find((d) => d.x === -dir.x && d.y === -dir.y);
+    const order = [dir].concat(perps, opp ? [opp] : []);
+    let pick = null;
+    for (const d of order) {
+      const x = cx + d.x, y = cy + d.y;
+      if (walk(x, y) && !onTrack(x, y)) { pick = { x, y }; break; }
+    }
+    if (!pick) {
+      for (const d of order) {
+        const x = cx + d.x, y = cy + d.y;
+        if (walk(x, y)) { pick = { x, y }; break; }
+      }
+    }
+    if (!pick) pick = { x: cx, y: cy };
+    player.x = pick.x;
+    player.y = pick.y;
+    player.dir = null;
+    player.face = dir;
+    train.riding = false;
+    train.ignore = null;
+    train.cooldown = TRAIN_COOLDOWN;
+    showMsg("おりた！", 1.0);
+  }
+
+  function updateTrain(dt) {
+    if (!train) return;
+    train.s = (train.s + train.speed * dt) % train.curve.L;
+    if (train.cooldown > 0) train.cooldown = Math.max(0, train.cooldown - dt);
+    if (!player) return;
+    if (train.riding) {
+      if (dying) { endRide(); return; }
+      const p = carPos(train.rideCar);
+      player.x = p.x;
+      player.y = p.y;
+      player.dir = null;
+      const h = carHeading(train.rideCar);
+      player.face = Math.abs(h.x) >= Math.abs(h.y) ? (h.x >= 0 ? DIRS.right : DIRS.left) : (h.y >= 0 ? DIRS.down : DIRS.up);
+      return;
+    }
+    if (dying || mode !== "play" || train.cooldown > 0) return;
+    for (let i = 0; i < TRAIN_LEN; i++) {
+      const p = carPos(i);
+      if (Math.hypot(p.x - player.x, p.y - player.y) < TRAIN_BOARD_R) {
+        boardTrain(i);
+        return;
+      }
+    }
+  }
+
+  function trainOnScreen() {
+    const R = train.rect;
+    const ox = -camX * tile, oy = -camY * tile;
+    const l = ox + (R.x - 1) * tile, r = ox + (R.x + R.w + 1) * tile;
+    const t = oy + (R.y - 1) * tile, b = oy + (R.y + R.h + 1) * tile;
+    return !(r < 0 || b < 0 || l > viewW || t > viewH);
+  }
+
+  function drawTrainTrack() {
+    if (!train || !trainOnScreen()) return;
+    const ox = -camX * tile, oy = -camY * tile;
+    const sx = (x) => ox + (x + 0.5) * tile;
+    const sy = (y) => oy + (y + 0.5) * tile;
+    const c = train.curve;
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    // じゃり（レールの したの みち）
+    ctx.beginPath();
+    for (let i = 0; i < c.n; i += 2) {
+      const p = c.pts[i];
+      if (i === 0) ctx.moveTo(sx(p.x), sy(p.y)); else ctx.lineTo(sx(p.x), sy(p.y));
+    }
+    ctx.closePath();
+    ctx.strokeStyle = "rgba(140,98,52,0.45)";
+    ctx.lineWidth = tile * 0.86;
+    ctx.stroke();
+    // まくらぎ
+    ctx.strokeStyle = "#8b5a2b";
+    ctx.lineWidth = Math.max(2, tile * 0.12);
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    for (const sl of train.sleepers) {
+      ctx.moveTo(sx(sl.x - sl.nx * 0.36), sy(sl.y - sl.ny * 0.36));
+      ctx.lineTo(sx(sl.x + sl.nx * 0.36), sy(sl.y + sl.ny * 0.36));
+    }
+    ctx.stroke();
+    // レール
+    ctx.lineCap = "round";
+    for (const rail of train.rails) {
+      ctx.beginPath();
+      for (let i = 0; i < rail.length; i++) {
+        if (i === 0) ctx.moveTo(sx(rail[i].x), sy(rail[i].y)); else ctx.lineTo(sx(rail[i].x), sy(rail[i].y));
+      }
+      ctx.closePath();
+      ctx.strokeStyle = "#7d8696";
+      ctx.lineWidth = Math.max(2.5, tile * 0.09);
+      ctx.stroke();
+      ctx.strokeStyle = "#e3e8f0";
+      ctx.lineWidth = Math.max(1, tile * 0.035);
+      ctx.stroke();
+    }
+    // ラベル
+    const R = train.rect;
+    const fontFamily = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
+    ctx.font = "bold " + Math.max(15, tile * 0.55) + "px " + fontFamily;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = Math.max(4, tile * 0.14);
+    ctx.strokeStyle = "rgba(60,30,10,0.85)";
+    ctx.fillStyle = "#fff4c8";
+    const lx = sx(R.x + (R.w - 1) / 2), ly = sy(R.y + (R.h - 1) / 2);
+    ctx.strokeText("でんしゃ", lx, ly);
+    ctx.fillText("でんしゃ", lx, ly);
+    ctx.restore();
+  }
+
+  function drawTrainCar(i) {
+    const p = carPos(i);
+    const h = carHeading(i);
+    const ox = -camX * tile, oy = -camY * tile;
+    const px = ox + (p.x + 0.5) * tile, py = oy + (p.y + 0.5) * tile;
+    if (px < -tile * 2 || py < -tile * 2 || px > viewW + tile * 2 || py > viewH + tile * 2) return;
+    const L = tile * 0.98, W = tile * 0.74;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.atan2(h.y, h.x));
+    // かげ
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.beginPath(); rounded(-L / 2 + 1.5, -W / 2 + 2.5, L, W, W * 0.3); ctx.fill();
+    // しゃりん
+    ctx.fillStyle = "#334";
+    for (const wx of [-L * 0.28, L * 0.28]) {
+      for (const wy of [-1, 1]) {
+        ctx.beginPath(); rounded(wx - L * 0.11, wy * W * 0.5 - W * 0.07, L * 0.22, W * 0.14, 2); ctx.fill();
+      }
+    }
+    // ぼでぃ
+    ctx.fillStyle = TRAIN_COLORS[i % TRAIN_COLORS.length];
+    ctx.strokeStyle = "rgba(70,30,20,0.85)";
+    ctx.lineWidth = Math.max(1.5, tile * 0.05);
+    ctx.beginPath(); rounded(-L / 2, -W / 2, L, W, W * 0.3); ctx.fill(); ctx.stroke();
+    if (i === 0) {
+      // きかんしゃ：えんとつ・ライト・おめめ
+      ctx.fillStyle = "rgba(255,255,255,0.28)";
+      ctx.beginPath(); rounded(L * 0.02, -W * 0.38, L * 0.42, W * 0.76, W * 0.2); ctx.fill();
+      ctx.fillStyle = "#3a3f55";
+      ctx.beginPath(); ctx.arc(-L * 0.22, 0, W * 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#ffd24a"; ctx.lineWidth = Math.max(1.5, tile * 0.05);
+      ctx.stroke();
+      ctx.fillStyle = "#fff7c0";
+      ctx.beginPath(); ctx.arc(L * 0.47, 0, W * 0.1, 0, Math.PI * 2); ctx.fill();
+      for (const ey of [-1, 1]) {
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.arc(L * 0.24, ey * W * 0.2, W * 0.12, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#222";
+        ctx.beginPath(); ctx.arc(L * 0.27, ey * W * 0.2, W * 0.06, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      // きゃく しゃ：やね と まど
+      ctx.fillStyle = "rgba(255,255,255,0.3)";
+      ctx.beginPath(); rounded(-L * 0.4, -W * 0.34, L * 0.8, W * 0.68, W * 0.2); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      for (const wx of [-L * 0.2, L * 0.2]) {
+        ctx.beginPath(); ctx.arc(wx, 0, W * 0.15, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawTrain() {
+    if (!train || !trainOnScreen()) return;
+    const ox = -camX * tile, oy = -camY * tile;
+    // れんけつ
+    ctx.strokeStyle = "#444";
+    ctx.lineWidth = Math.max(2, tile * 0.1);
+    for (let i = 0; i < TRAIN_LEN - 1; i++) {
+      const a = carPos(i), b = carPos(i + 1);
+      ctx.beginPath();
+      ctx.moveTo(ox + (a.x + 0.5) * tile, oy + (a.y + 0.5) * tile);
+      ctx.lineTo(ox + (b.x + 0.5) * tile, oy + (b.y + 0.5) * tile);
+      ctx.stroke();
+    }
+    for (let i = TRAIN_LEN - 1; i >= 0; i--) drawTrainCar(i);
+  }
+
   function drawAreaLabels() {
     if (!level.areaLabels || !level.areaLabels.length) return;
     const ox = -camX * tile, oy = -camY * tile;
@@ -2546,11 +2886,13 @@
     updateCamera();
     drawWalls();
     drawRacecourseDecor();
+    drawTrainTrack();
     drawAreaLabels();
     drawHorses();
     drawDots();
     drawLandmarks();
     drawCreature();
+    drawTrain();
     for (const e of enemies) drawEnemy(e);
     drawPlayer();
     drawMinimap();
@@ -2571,6 +2913,7 @@
     if (mode === "play" && level) {
       updateHorses(dt);
       updateCreature(dt);
+      updateTrain(dt);
       if (dying) {
         afterDeath(dt);
       } else {
@@ -2597,6 +2940,16 @@
 
   function setWant(name, source) {
     if (!DIRS[name]) return;
+    if (train && train.riding) {
+      const ig = train.ignore;
+      if (ig && ig.name === name && ig.source === (source || null)) {
+        // のる前から おしていた ボタンの つづき。おりない。
+        wantDir = DIRS[name];
+        if (source) inputSource = source;
+        return;
+      }
+      getOffTrain(DIRS[name]);
+    }
     wantDir = DIRS[name];
     if (player) player.face = wantDir;
     if (source) inputSource = source;
@@ -2616,6 +2969,7 @@
     if (inputSource === source) {
       wantDir = null;
       inputSource = null;
+      if (train) train.ignore = null;
     }
   }
 
@@ -2747,6 +3101,36 @@
       playLandmarkFx(lm);
       return true;
     },
+    getTrain() {
+      if (!train) return null;
+      const cars = [];
+      for (let i = 0; i < TRAIN_LEN; i++) { const q = carPos(i); cars.push({ x: q.x, y: q.y }); }
+      return {
+        rect: { x: train.rect.x, y: train.rect.y, w: train.rect.w, h: train.rect.h },
+        ring: train.ring.map((t) => ({ x: t[0], y: t[1] })),
+        loopTiles: train.ring.length,
+        pathLength: train.curve.L,
+        length: TRAIN_LEN,
+        s: train.s,
+        speed: train.speed,
+        playerSpeed: PLAYER_SPEED,
+        bikeSpeed: PLAYER_SPEED * 2,
+        currentPlayerSpeed: currentPlayerSpeed(),
+        ratio: train.speed / PLAYER_SPEED,
+        cars,
+        riding: train.riding,
+        rideCar: train.rideCar,
+        cooldown: train.cooldown,
+        cooldownSecs: TRAIN_COOLDOWN,
+        dots: level.dots.size,
+        score: score,
+      };
+    },
+    setTrainS(v) { if (train) train.s = v; },
+    getPlayerRaw() { return player ? { x: player.x, y: player.y, dir: player.dir && player.dir.name } : null; },
+    getBikeRaw() { return { t: bikeT }; },
+    isCaught() { return !!dying; },
+    endBike() { endBike(); },
     assetVer() { return ASSET_VER; },
     horseImageReady() { return !!horseImgReady; },
     getHorses() {
@@ -2846,6 +3230,7 @@
     },
     place(x, y) {
       if (!player) return;
+      if (train) { train.riding = false; train.ignore = null; }
       player.x = x;
       player.y = y;
       player.dir = null;
@@ -2999,7 +3384,8 @@
         mouth += dt;
         if (mode === "play" && level) {
           updateHorses(dt);
-      updateCreature(dt);
+          updateCreature(dt);
+          updateTrain(dt);
           if (dying) {
             afterDeath(dt);
           } else {
